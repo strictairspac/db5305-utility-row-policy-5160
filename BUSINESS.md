@@ -33,6 +33,37 @@
 | 09:10 | 南堤水表委派 | 运维复核后撤销 `BD-017` 的南堤委派，并将 `BD-026` 委派续到 12:00。 |
 | 09:15 | 09:00 时点复验 | 内控导入更正后的委派快照，以同一时点复验。若这两处已经更正，差异降为 0。 |
 
+## 签署入库与只读副本查阅
+
+证据查阅脱离主库，改由只读副本承接。签署在同一事务内写入 `evidence_signings` 台账并把 `signing_counters` 的序号原子的加一；两者提交成功后，才用 HMAC 签发回执（`RECEIPT_KEY`）。回执记录证据编号、执行编号、校验码、签署人、签署时点、序号和签署实例 `SIGNING_ORIGIN`。因为回执在提交后才签发，副本里出现回执对应的签署时，签署一定已经落库；主库连接中断期间，回执校验只依赖本地密钥，不访问主库。
+
+只读副本何时可以接查询，按以下次序判定：
+
+1. 收到回执时，先在副本查该 `SIGNING_ORIGIN` 的签署序号。如果副本的 `signing_counters.last_seq` 还没到回执的序号，或者副本缺少该签署行但位点仍在序号之前，都判定为 `pending`（暂时无法确认），绝不会返回 `unsigned` 或 `absent`。
+2. 副本位点已越过回执序号却缺少签署行，或签署行存在但证据缺失，判定为 `inconsistent`（台账不一致），拒绝给结论，不能被当成未签署。
+3. 签署行与回执的编号、校验码、执行、签署人任一不符，或证据现行校验码与回执不符，判定为 `mismatch`。
+4. 全部一致才返回 `confirmed` 并附证据正文。
+5. 未带回执的查询按副本新鲜度处理：副本为主、或回放延迟不超过 `DB_REPLICA_MAX_LAG_SECONDS` 时，才允许回答 `absent`（确实没有）或 `unsigned`（已入库未签署）；否则同样返回 `pending`。已同步的签署证据即使主库不可用也照常返回 `confirmed`。
+
+主库切换时，旧回执携带原 `SIGNING_ORIGIN`，副本按该实例的位点核对，新主库不能用自己的序号冒充旧签署。`RECEIPT_KEY` 可能以逗号分隔配置多个密钥，轮换时保留旧密钥即可继续校验切换前签发的回执。切换失败或回执对应的实例在副本上没有任何位点时，回答 `pending`。
+
+### 查阅接口
+
+`GET /evidence/{id}/receipt` 为已签署证据出具回执；未签署返回 409，绝不签发。
+
+`GET /replica/evidence/{id}` 在只读副本上查阅，回执可用查询参数 `receipt` 或请求头 `X-Evidence-Receipt` 传入。响应体统一含 `state`、`can_serve`、`retryable`、`message`，可服务时含 `evidence`。状态与 HTTP 码：
+
+| state | HTTP | 含义 |
+| --- | --- | --- |
+| `confirmed` | 200 | 副本已确认签署，可返回证据 |
+| `pending` | 503 | 暂时无法确认，`Retry-After` 提示重试；不代表未签署或无此证 |
+| `absent` | 404 | 副本足够新，确实没有该证据 |
+| `unsigned` | 409 | 副本足够新，证据存在但未签署 |
+| `mismatch` | 409 | 回执与签署或证据不一致 |
+| `inconsistent` | 409 | 台账与证据互相矛盾，拒绝判定 |
+| `invalid_receipt` | 422 | 回执非本服务签发的有效回执 |
+| `unavailable` | 503 | 副本不可用或未配置，可重试 |
+
 ## 规则与证据
 
 - 输入包含验签时点、待验签人员、工单目录、数据库区域委派，以及单独确认的人员工单授权。时间采用带时区的 ISO 8601 日期时间。表计类型使用 `水表` 或 `电表`。
@@ -50,8 +81,10 @@
 
 ## 测试
 
-在 `projects/gb-5305` 下执行，先将 `GB5305_TEST_DATABASE_URL` 指向具备上述权限的测试库。
+在 `projects/gb-5305` 下执行，先将 `GB5305_TEST_DATABASE_URL` 指向具备上述权限的测试库；未设置该变量时数据库集成用例自动跳过。
 
 ```sh
-PYTHONPATH=backend pytest ../../test-artifacts/gb-5305/tests/test_domain.py
+PYTHONPATH=backend pytest backend/tests
 ```
+
+只读副本查阅的状态机不依赖数据库，可用 `PYTHONPATH=backend pytest backend/tests/test_replica_policy.py` 单独运行；`backend/tests/test_replica_db.py` 在真实 PostgreSQL 上验证提交、落后与副本不可用三种路径。

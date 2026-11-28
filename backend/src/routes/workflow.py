@@ -64,6 +64,11 @@ def review_evidence(identity: int, form: ReviewForm, actor=Depends(reviewer)):
     return workflow.review(identity, form.note, actor)
 
 
+@router.get('/evidence/{identity}/receipt')
+def evidence_receipt(identity: int, _=Depends(current_user)):
+    return workflow.receipt_for(identity)
+
+
 @router.get('/audit')
 def list_audit(_=Depends(current_user)):
     return workflow.recent(audit)

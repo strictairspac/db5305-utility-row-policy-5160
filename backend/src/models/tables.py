@@ -1,5 +1,6 @@
-from sqlalchemy import (JSON, Column, ForeignKey, Integer, MetaData, String,
-                        Table, Text)
+from sqlalchemy import (JSON, BigInteger, Column, ForeignKey, Integer,
+                        MetaData, PrimaryKeyConstraint, String, Table, Text,
+                        UniqueConstraint)
 
 schema = MetaData()
 users = Table('accounts', schema,
@@ -38,3 +39,24 @@ audit = Table('audit_events', schema,
     Column('action', String(32), nullable=False),
     Column('reference', String(50), nullable=False),
     Column('created_at', String(32), nullable=False))
+# Append-only signing ledger. ``origin`` names the signing deployment and
+# ``seq`` is gap-free per origin, assigned inside the signing transaction.
+# A receipt is only minted after that transaction commits, so a receipt can
+# never point past a durable signing.
+signings = Table('evidence_signings', schema,
+    Column('origin', String(64), nullable=False),
+    Column('seq', BigInteger, nullable=False),
+    Column('evidence_id', ForeignKey('business_evidence.id'), nullable=False),
+    Column('run_id', ForeignKey('business_runs.id'), nullable=False),
+    Column('digest', String(64), nullable=False),
+    Column('signer', String(40), nullable=False),
+    Column('signed_at', String(32), nullable=False),
+    PrimaryKeyConstraint('origin', 'seq', name='pk_evidence_signings'),
+    UniqueConstraint('evidence_id', name='uq_evidence_signings_evidence'))
+# Per-origin high-water mark. The counter row is written in the same
+# transaction as every signing row, so replicas can use the replicated
+# counter as "how far this origin has been applied here".
+signing_counters = Table('signing_counters', schema,
+    Column('origin', String(64), primary_key=True),
+    Column('last_seq', BigInteger, nullable=False),
+    Column('updated_at', String(32), nullable=False))

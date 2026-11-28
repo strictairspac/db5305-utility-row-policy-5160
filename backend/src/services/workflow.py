@@ -3,11 +3,12 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
 
-from src.config.settings import cache, engine
+from src.config.settings import RECEIPT_KEY, SIGNING_ORIGIN, cache, engine
 from src.constants.workflow import Status
-from src.models.tables import audit, cases, evidence, runs
-from src.services import domain
+from src.models.tables import audit, cases, evidence, runs, signings, signing_counters
+from src.services import domain, receipts
 from src.utils.encoding import canonical
 from src.utils.time import utc_time
 
@@ -100,5 +101,75 @@ def review(identity, note, actor):
                             .values(review_note=note, reviewer=actor, reviewed_at=utc_time())).rowcount
         if count != 1:
             raise HTTPException(409, '该证据已经复核')
+        record = _record_signing(conn, identity, actor)
         log(conn, actor, 'review', identity)
-        return found(conn, evidence, identity)
+        signed = found(conn, evidence, identity)
+        # The receipt is issued from the committed values only after
+        # ``engine.begin`` exits, so a failed commit can never leak a receipt.
+    return {**signed, 'signing': found_row(record), 'receipt': receipts.issue(record, RECEIPT_KEY)}
+
+
+def found_row(record):
+    return {key: record[key] for key in ('evidence_id', 'run_id', 'digest', 'signer',
+                                         'signed_at', 'seq', 'origin')}
+
+
+def _next_seq(conn, now):
+    """Return the next gap-free sequence for this origin, inside the caller's tx.
+
+    The counter row is locked so concurrent signings serialize. The new row and
+    its signing are committed together, so the replicated counter never runs
+    ahead of a signing row the replica could later fail to find.
+    """
+    for _ in range(3):
+        current = conn.execute(
+            select(signing_counters.c.last_seq)
+            .where(signing_counters.c.origin == SIGNING_ORIGIN)
+            .with_for_update()).scalar_one_or_none()
+        if current is not None:
+            seq = int(current) + 1
+            conn.execute(signing_counters.update()
+                         .where(signing_counters.c.origin == SIGNING_ORIGIN)
+                         .values(last_seq=seq, updated_at=now))
+            return seq
+        try:
+            with conn.begin_nested():
+                conn.execute(signing_counters.insert().values(
+                    origin=SIGNING_ORIGIN, last_seq=1, updated_at=now))
+            return 1
+        except IntegrityError:
+            # Another signing created the counter between our select and insert;
+            # retry so we lock and increment the row it just made.
+            continue
+    raise RuntimeError('无法分配签署序号，请重试。')
+
+
+def _record_signing(conn, identity, actor, signed_at=None):
+    data = found(conn, evidence, identity)
+    now = utc_time()
+    record = {'origin': SIGNING_ORIGIN, 'seq': _next_seq(conn, now), 'evidence_id': identity,
+              'run_id': data['run_id'], 'digest': data['digest'], 'signer': actor,
+              'signed_at': signed_at or now}
+    conn.execute(signings.insert().values(**record))
+    return record
+
+
+def receipt_for(identity):
+    """Return the stored signing and its receipt for an already signed row.
+
+    Signings made before the ledger existed are backfilled here (using their
+    original reviewer and review time) so an old signed evidence still yields a
+    receipt. An unsigned evidence never yields one.
+    """
+    with engine.begin() as conn:
+        signed = found(conn, evidence, identity)
+        if not signed.get('reviewed_at'):
+            raise HTTPException(409, '该证据尚未签署，没有可出具的回执')
+        record = conn.execute(
+            select(signings).where(signings.c.evidence_id == identity)
+            .with_for_update()).mappings().first()
+        if record is None:
+            record = _record_signing(conn, identity, signed['reviewer'],
+                                     signed_at=signed['reviewed_at'])
+        record = dict(record)
+    return {**signed, 'signing': found_row(record), 'receipt': receipts.issue(record, RECEIPT_KEY)}

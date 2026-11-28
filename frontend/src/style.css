@@ -69,7 +69,12 @@ td { border-top:1px solid var(--line); min-width: 3.3rem; max-width: 35ch; }
 .metrics dt { font-weight: 600; font-size: .89em; }
 .status { display:inline-block; border:1px solid var(--line); padding:.05em .55em; border-radius:var(--radius); white-space:nowrap; font-size:.88em; }
 .status[data-state='complete'] { color: oklch(.35 .09 150); border-color: oklch(.78 .11 151); }
+.status[data-state='pending'] { color: oklch(.4 .11 75); border-color: oklch(.8 .1 78); background: oklch(.96 .04 80); }
 .status[data-state='failed'],.error { color: oklch(.36 .15 27); background: oklch(.94 .045 26); }
+.receipt { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .9rem; }
+.receipt pre { margin-top: .7rem; padding: .6rem; background: var(--sheet); border: 1px solid var(--line); word-break: break-all; }
+.replica-result { margin-top: .6rem; }
+.replica-result pre { margin-top: .6rem; padding: .6rem; background: var(--sheet); border: 1px solid var(--line); }
 .error { padding:.7rem .9rem; margin-bottom:1rem; border-inline-start:3px solid currentColor; }
 .empty { margin:0; padding:1.3rem; color:var(--muted); background:var(--soft); }
 summary { cursor:pointer; font-weight:600; color:var(--accent-dark); }

@@ -47,6 +47,12 @@ docker compose up -d --build --wait
 
 编辑 `backend/src/services/domain.py` 可修改试算方法与业务表单说明。API 路由、数据定义和页面位于 `backend/src/routes/`、`backend/src/models/` 与 `frontend/src/pages/`。开发时更新源文件后重新构建对应服务。
 
-`.env.example` 提供 `FRONTEND_PORT`、`BACKEND_PORT`、`DB_PORT`、`DB_PASSWORD`、`AUTH_KEY` 、`SEED_DEMO` 与 `NETWORK_SUBNET`。修改 `NETWORK_SUBNET` 可避开本机现有容器网段。所有发布的端口绑定本机回环地址。接入独立部署前需配置自己的凭据并按业务范围做独立验收。
+`.env.example` 提供 `FRONTEND_PORT`、`BACKEND_PORT`、`DB_PORT`、`DB_PASSWORD`、`AUTH_KEY` 、`SEED_DEMO` 与 `NETWORK_SUBNET`，以及回执与只读副本相关配置。修改 `NETWORK_SUBNET` 可避开本机现有容器网段。所有发布的端口绑定本机回环地址。接入独立部署前需配置自己的凭据并按业务范围做独立验收。
+
+回执签名使用 `RECEIPT_KEY`（可逗号分隔配置多个以支持轮换），签署实例名由 `SIGNING_ORIGIN` 标识。只读副本连接由 `DB_REPLICA_HOST`、`DB_REPLICA_NAME`、`DB_REPLICA_USER` 与 `DB_REPLICA_MAX_LAG_SECONDS` 配置；`DB_REPLICA_HOST` 留空时副本查阅回答 `unavailable` 而不是给出否定结论。签署入库、回执与副本查阅的规则见 [BUSINESS.md](BUSINESS.md)。
+
+## 只读副本查阅
+
+签署成功后才签发回执。`GET /replica/evidence/{id}` 带 `X-Evidence-Receipt`（或 `receipt` 查询参数）在只读副本上查阅，返回 `confirmed / pending / absent / unsigned / mismatch / inconsistent / invalid_receipt / unavailable` 之一。`pending`（503，可重试）明确表示「暂时无法确认」，不等于未签署或无此证；`absent` 与 `unsigned` 只在副本足够新时给出。主库中断时，副本上已同步的签署证据仍返回 `confirmed`；旧回执按原 `SIGNING_ORIGIN` 核对，切换后不会误认新主库的签署。
 
 [MIT License](LICENSE)

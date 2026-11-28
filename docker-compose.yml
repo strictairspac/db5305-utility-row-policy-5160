@@ -9,6 +9,12 @@ x-python: &python
     DB_USER: app
     DB_PASSWORD: ${DB_PASSWORD:-local-db-demo}
     AUTH_KEY: ${AUTH_KEY:-dev-example-key-local-5300-change-me}
+    RECEIPT_KEY: ${RECEIPT_KEY:-dev-receipt-key-local-5305-change-me}
+    SIGNING_ORIGIN: ${SIGNING_ORIGIN:-primary}
+    DB_REPLICA_HOST: ${DB_REPLICA_HOST:-}
+    DB_REPLICA_NAME: ${DB_REPLICA_NAME:-}
+    DB_REPLICA_USER: ${DB_REPLICA_USER:-app_ro}
+    DB_REPLICA_MAX_LAG_SECONDS: ${DB_REPLICA_MAX_LAG_SECONDS:-300}
     SEED_DEMO: ${SEED_DEMO:-true}
     REDIS_URL: redis://redis:6379/0
   volumes: [artifacts:/work]
